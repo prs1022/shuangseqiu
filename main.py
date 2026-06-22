@@ -205,12 +205,15 @@ def check_and_compare(state: dict) -> dict:
                 )
 
                 # 5. 先生成下期预测（以便附在邮件中）
+                #    仅用截至本期的数据预测下一期(issue+1)。
+                #    补拉多期时避免误用未来期数据、避免 predict_for_issue
+                #    一次性跳到 CSV 最新期而导致中间期被跳过。
                 records = load_data()
+                records = [r for r in records if r["期号"] <= issue]
                 next_predictions = generate_predictions(records, count=20)
                 if next_predictions:
-                    latest = get_latest_issue()
                     state["current_predictions"] = next_predictions
-                    state["predict_for_issue"] = _next_issue(latest)
+                    state["predict_for_issue"] = _next_issue(issue)
                     state["status"] = "waiting_draw"
                     log.info(f"下期预测已生成, 目标期号: {state['predict_for_issue']}")
                 else:

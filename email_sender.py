@@ -1,4 +1,5 @@
 """邮件发送 — 每期开奖后发送对比报告（含下期预测）"""
+import os
 import smtplib
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -7,6 +8,11 @@ from datetime import datetime
 from config import SMTP_SERVER, SMTP_PORT, SENDER_EMAIL, SENDER_AUTH_CODE, RECEIVER_EMAIL
 from logger import log
 from prize_checker import has_winning, get_winning_results, PRIZE_NAMES
+
+
+def _is_backfill() -> bool:
+    """是否为补发邮件（由 backfill 脚本通过环境变量标记）"""
+    return os.environ.get("SSQ_BACKFILL") == "1"
 
 
 def _ball_html(num: int, color: str, hit: bool = False) -> str:
@@ -43,12 +49,21 @@ def _build_html(results: list[dict], draw_info: dict,
 
     winning = has_winning(results)
     status_icon = "🎉" if winning else "📋"
+    backfill = _is_backfill()
 
     # 标题
     html = f"""
     <html><body style="font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; max-width: 800px; margin: 0 auto; padding: 20px;">
     <h2 style="color: #333;">{status_icon} 双色球第 {issue} 期对比报告</h2>
     """
+
+    # 补发提示横幅
+    if backfill:
+        html += """
+        <div style="background:#fff3cd; padding:12px 15px; border-radius:8px; margin:10px 0; border-left:4px solid #ffc107; color:#856404; font-size:13px;">
+            ⚠️ <strong>补发邮件·系统停机漏报</strong>：本期开奖时系统处于停机状态，未及时对比与发送。此邮件为事后诚实补发（预测基于本期开奖前的历史数据重新生成）。
+        </div>
+        """
 
     # ── 余额区段（邮件顶部） ──
     if balance is not None:
@@ -241,8 +256,11 @@ def send_comparison_report(results: list[dict], draw_info: dict,
     """
     winning = has_winning(results)
     issue = draw_info["issue"]
+    backfill = _is_backfill()
 
     subject = f"{'🎉中奖!' if winning else '📋'}双色球第{issue}期对比报告"
+    if backfill:
+        subject = "【补发】" + subject
     if winning:
         win_results = get_winning_results(results)
         prize_names = "、".join(r["prize_name"] for r in win_results)
