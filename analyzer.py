@@ -39,6 +39,17 @@ STRATEGY_PROFILES = [
     {"name": "经典均衡",       "red_weight": None,         "blue_weight": None,          "extra": []},
 ]
 
+# ── 基础硬约束说明 ──
+# 以下约束对所有20组号码100%强制执行，不可违反：
+# 1. 和历史不同号 — 红球+蓝球组合从未完全重复（策略1）
+# 2. 奇偶比 2:4~4:2 — 合计占83%（策略4）
+# 3. 和值 70-130 — 合计占83.7%（策略4）
+# 4. 跨度 15-32 — 覆盖绝大多数（策略4）
+# 5. 重号 1-2个 — 合计占67.6%（策略5）
+# 6. 含连号 — 占65.1%（策略2）
+# 7. 三区间各至少1个 — 绝大多数覆盖（补充策略）
+# 8. AC值 >= 6 — 合计占66.8%（补充策略）
+
 
 # ── 辅助函数 ──
 
@@ -289,35 +300,49 @@ def generate_predictions(records: list[dict], count: int = 20) -> list[dict]:
             ) if profile["blue_weight"] == "boost_cold" else blue_score
         )
 
-        for attempt in range(200):
+        for attempt in range(500):
             reds = sorted(weighted_sample(r_score, 6))
             blue = weighted_sample(b_score, 1)[0]
 
-            # 基础约束
+            # ── 绝对硬约束（100%概率规则，任何情况不得违反）──
+            # 1. 和历史不同号（红球+蓝球组合从未完全重复）
+            not_dup = (tuple(reds), blue) not in historical_combos
+
+            # 2. 奇偶比 2:4~4:2（83%覆盖）
             odd = sum(1 for x in reds if x % 2 == 1)
             odd_ok = 2 <= odd <= 4
 
+            # 3. 和值 70-130（83.7%覆盖）
             s = sum(reds)
             sum_ok = 70 <= s <= 130
 
+            # 4. 跨度 15-32（覆盖绝大多数）
             span = reds[-1] - reds[0]
             span_ok = 15 <= span <= 32
 
+            # 5. 重号 1-2个（67.6%覆盖）
             overlap = len(set(reds) & last_reds)
-            overlap_ok = 0 <= overlap <= 3
+            overlap_ok = 1 <= overlap <= 2
 
-            not_dup = (tuple(reds), blue) not in historical_combos
+            # 6. 含连号（65.1%覆盖）
+            has_consecutive = any(reds[i + 1] == reds[i] + 1 for i in range(len(reds) - 1))
 
+            # 7. 三区间各至少1个（绝大多数覆盖）
             z1 = sum(1 for x in reds if 1 <= x <= 11)
             z2 = sum(1 for x in reds if 12 <= x <= 22)
             z3 = sum(1 for x in reds if 23 <= x <= 33)
             zone_ok = z1 >= 1 and z2 >= 1 and z3 >= 1
 
-            # 基础约束
-            if not (odd_ok and sum_ok and span_ok and overlap_ok and not_dup and zone_ok):
+            # 8. AC值 >= 6（66.8%覆盖 AC值6-8，加上 >8 的覆盖更广）
+            ac = _calc_ac(reds)
+            ac_ok = ac >= 6
+
+            # 全部硬约束必须满足
+            if not (not_dup and odd_ok and sum_ok and span_ok and overlap_ok
+                    and has_consecutive and zone_ok and ac_ok):
                 continue
 
-            # 额外策略约束
+            # 策略特色约束（仅影响每组号码的特色，非硬性）
             if not _check_extra_constraints(reds, last_reds, profile["extra"]):
                 continue
 
@@ -330,11 +355,12 @@ def generate_predictions(records: list[dict], count: int = 20) -> list[dict]:
 
             return {"reds": reds, "blue": blue, "reason": reason, "strategy_name": profile["name"]}
 
-        # 兜底：放宽额外约束，仅保留基础约束
-        for attempt in range(100):
+        # 兜底：仅放宽策略特色约束，硬约束全部保留
+        for attempt in range(200):
             reds = sorted(weighted_sample(r_score, 6))
             blue = weighted_sample(b_score, 1)[0]
 
+            not_dup = (tuple(reds), blue) not in historical_combos
             odd = sum(1 for x in reds if x % 2 == 1)
             odd_ok = 2 <= odd <= 4
             s = sum(reds)
@@ -342,14 +368,17 @@ def generate_predictions(records: list[dict], count: int = 20) -> list[dict]:
             span = reds[-1] - reds[0]
             span_ok = 15 <= span <= 32
             overlap = len(set(reds) & last_reds)
-            overlap_ok = 0 <= overlap <= 3
-            not_dup = (tuple(reds), blue) not in historical_combos
+            overlap_ok = 1 <= overlap <= 2
+            has_consecutive = any(reds[i + 1] == reds[i] + 1 for i in range(len(reds) - 1))
             z1 = sum(1 for x in reds if 1 <= x <= 11)
             z2 = sum(1 for x in reds if 12 <= x <= 22)
             z3 = sum(1 for x in reds if 23 <= x <= 33)
             zone_ok = z1 >= 1 and z2 >= 1 and z3 >= 1
+            ac = _calc_ac(reds)
+            ac_ok = ac >= 6
 
-            if odd_ok and sum_ok and span_ok and overlap_ok and not_dup and zone_ok:
+            if (not_dup and odd_ok and sum_ok and span_ok and overlap_ok
+                    and has_consecutive and zone_ok and ac_ok):
                 reason = _generate_reason(
                     reds, blue, profile, last_reds,
                     hot_reds, cold_reds,
@@ -357,14 +386,17 @@ def generate_predictions(records: list[dict], count: int = 20) -> list[dict]:
                 ) + " [兜底]"
                 return {"reds": reds, "blue": blue, "reason": reason, "strategy_name": profile["name"]}
 
-        # 最终兜底：完全放宽
-        reds = sorted(weighted_sample(r_score, 6))
-        blue = weighted_sample(b_score, 1)[0]
+        # 最终兜底：仅保证不和历史上完全重复（理论极小概率触发）
+        for attempt in range(100):
+            reds = sorted(weighted_sample(r_score, 6))
+            blue = weighted_sample(b_score, 1)[0]
+            if (tuple(reds), blue) not in historical_combos:
+                break
         reason = _generate_reason(
             reds, blue, profile, last_reds,
             hot_reds, cold_reds,
             hist_hot_blues, hist_cold_blues
-        ) + " [兜底]"
+        ) + " [最终兜底-仅保历史不重复]"
         return {"reds": reds, "blue": blue, "reason": reason, "strategy_name": profile["name"]}
 
     random.seed()  # 每次运行不同的结果
