@@ -1,0 +1,3 @@
+- Each cloud function follows a standard entry point pattern exporting an async `main` event handler that initializes the cloud environment via `cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })`.
+- Database collection existence is proactively ensured before operations using a local `ensureCollection` helper that catches and ignores 'collection already exists' errors.
+- Pure business logic (e.g., prize calculation, prediction generation) is decoupled from cloud-specific code by residing in separate local modules like `prize.js` or `engine.js`.

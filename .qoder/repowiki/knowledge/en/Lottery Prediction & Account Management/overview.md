@@ -1,0 +1,1 @@
+Provides serverless cloud functions for generating lottery predictions, managing virtual user accounts, and settling simulated bets.

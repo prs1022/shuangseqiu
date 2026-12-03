@@ -1,0 +1,15 @@
+# 知识卡导出索引文件
+schema_version: 1
+locale: en-US
+branch: main
+exported_at: "2026-06-30T06:23:51Z"
+modules:
+    miniprogram/cloud_functions:
+        dir_name: Lottery Prediction & Account Management
+        title: Lottery Prediction & Account Management
+        scope:
+            - shuangseqiu-miniprogram/cloudfunctions/
+        source_files: []
+        children: []
+        depends_on: []
+        related_to: []

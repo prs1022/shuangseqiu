@@ -1,0 +1,8 @@
+schema_version: 1
+module_path: miniprogram/cloud_functions
+title: Lottery Prediction & Account Management
+scope:
+    - shuangseqiu-miniprogram/cloudfunctions/
+source_files: []
+depends_on: []
+related_to: []

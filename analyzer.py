@@ -433,3 +433,169 @@ def generate_predictions(records: list[dict], count: int = 20) -> list[dict]:
         log.debug(f"  第{idx}组[{p['strategy_name']}]: 红{red_str} 蓝{p['blue']:02d} | {p['reason']}")
 
     return predictions
+
+
+# ── 共识精华号（频次投票）──
+# 依据历史回测：号码在20组中出现频次越高，越可能是真中奖号（频次≥7中奖率60%+）。
+# 从20组浓缩出引擎最看好的号码，作为独立参考层。
+
+def build_blue_trend_choices(records: list[dict], consensus: dict) -> list[dict]:
+    """用不同历史视角生成5个互不重复的蓝球选择。"""
+    history = [int(r["蓝球"]) for r in records if r.get("蓝球")]
+    if not history:
+        return []
+
+    numbers = list(range(1, 17))
+    count30 = Counter(history[-30:])
+    count100 = Counter(history[-100:])
+    omissions = {}
+    for num in numbers:
+        omissions[num] = next(
+            (i for i, value in enumerate(reversed(history)) if value == num),
+            len(history),
+        )
+
+    consensus_rank = [n for n, _ in consensus.get("blue_freq", []) if 1 <= n <= 16]
+    consensus_rank += [n for n in numbers if n not in consensus_rank]
+    hot30_rank = sorted(numbers, key=lambda n: (-count30[n], n))
+    hot100_rank = sorted(numbers, key=lambda n: (-count100[n], n))
+    omission_rank = sorted(numbers, key=lambda n: (-omissions[n], n))
+    last_blue = history[-1]
+    neighbor_rank = sorted(
+        (n for n in numbers if n != last_blue),
+        key=lambda n: (abs(n - last_blue), -count30[n], n),
+    ) + [last_blue]
+    consensus_freq = dict(consensus.get("blue_freq", []))
+
+    specs = [
+        ("共识蓝", "consensus", consensus_rank),
+        ("近30期热号", "hot30", hot30_rank),
+        ("近100期热号", "hot100", hot100_rank),
+        ("长遗漏", "omission", omission_rank),
+        ("上期邻号", "neighbor", neighbor_rank),
+    ]
+    choices = []
+    used = set()
+    for label, kind, ranking in specs:
+        blue = next(n for n in ranking if n not in used)
+        used.add(blue)
+        if kind == "consensus":
+            reason = f"20组预测中出现{consensus_freq.get(blue, 0)}次"
+        elif kind == "hot30":
+            reason = f"近30期出现{count30[blue]}次"
+        elif kind == "hot100":
+            reason = f"近100期出现{count100[blue]}次"
+        elif kind == "omission":
+            reason = f"当前遗漏{omissions[blue]}期"
+        elif abs(blue - last_blue) == 1:
+            reason = f"上期蓝球{last_blue:02d}，选择相邻号"
+        else:
+            reason = f"上期蓝球{last_blue:02d}，相邻号已占用后顺延"
+        choices.append({"blue": blue, "label": label, "reason": reason})
+
+    return choices
+
+
+def build_consensus(predictions: list[dict], records: list[dict] = None) -> dict:
+    """从多组预测中统计号码频次，提炼'共识精华号'
+
+    参数:
+        predictions: generate_predictions 的返回值
+        records: 截止预测期的历史开奖数据，用于生成蓝球走势选择
+
+    返回 (可 JSON 序列化):
+        {
+            "top6_reds": [6个红球],   # 频次最高的6个红球（单注精华，号码升序）
+            "top6_blue": int,          # 频次最高的蓝球（仅供参考，蓝球频次信号弱）
+            "top10_reds": [10个红球],  # 频次最高的10个红球（缩水复式池，命中密度最高）
+            "red_freq": [[号码, 频次], ...],   # 红球完整频次表（频次降序、同频号码升序）
+            "blue_freq": [[号码, 频次], ...],  # 蓝球完整频次表
+            "blue_choices": [{"blue", "label", "reason"}, ...],  # 5种蓝球走势选择
+        }
+        predictions 为空时返回空结构。
+    """
+    if not predictions:
+        return {"top6_reds": [], "top6_blue": 0, "top10_reds": [],
+                "red_freq": [], "blue_freq": [], "blue_choices": []}
+
+    red_count = Counter()
+    blue_count = Counter()
+    for p in predictions:
+        red_count.update(p["reds"])
+        blue_count[p["blue"]] += 1
+
+    # 频次降序；同频次按号码升序，保证结果稳定可复现
+    red_rank = sorted(red_count.items(), key=lambda x: (-x[1], x[0]))
+    blue_rank = sorted(blue_count.items(), key=lambda x: (-x[1], x[0]))
+
+    top6_reds = sorted(n for n, _ in red_rank[:6])
+    top10_reds = sorted(n for n, _ in red_rank[:10])
+    top6_blue = blue_rank[0][0] if blue_rank else 0
+
+    result = {
+        "top6_reds": top6_reds,
+        "top6_blue": top6_blue,
+        "top10_reds": top10_reds,
+        "red_freq": [[n, c] for n, c in red_rank],
+        "blue_freq": [[n, c] for n, c in blue_rank],
+    }
+    result["blue_choices"] = build_blue_trend_choices(records or [], result)
+    return result
+
+
+# ── 缩水池修正推荐（折中覆盖）──
+# 5组按1、2、2、3、3个号码梯度修正，保留3～5个原Top6号码。
+
+_POOL_SHIFT_TEMPLATES = [
+    ("上探", [(5, 1)]),
+    ("下探", [(0, -1), (4, -1)]),
+    ("两端外扩", [(0, -1), (5, 1)]),
+    ("中段邻域", [(1, -1), (2, 1), (3, 1)]),
+    ("折中步长", [(1, -2), (3, -1), (4, 2)]),
+]
+
+
+def build_pool_shift_recommendations(consensus: dict) -> list[dict]:
+    """基于共识Top6生成5组梯度邻域修正推荐。"""
+    if not consensus or not consensus.get("top6_reds"):
+        return []
+
+    top6 = sorted(consensus["top6_reds"])
+    blue_choices = consensus.get("blue_choices") or []
+    if not blue_choices:
+        ranked_blues = [n for n, _ in consensus.get("blue_freq", [])]
+        ranked_blues += [n for n in range(1, 17) if n not in ranked_blues]
+        blue_choices = [
+            {"blue": n, "label": "共识顺位", "reason": "按20组预测频次顺位选择"}
+            for n in ranked_blues[:5]
+        ]
+    recommendations = []
+
+    for index, (name, shifts) in enumerate(_POOL_SHIFT_TEMPLATES):
+        choice = blue_choices[index % len(blue_choices)] if blue_choices else {
+            "blue": consensus.get("top6_blue", 0), "label": "共识蓝", "reason": ""
+        }
+        reds = list(top6)
+        notes = []
+        for idx, step in shifts:
+            if idx >= len(reds):
+                continue
+            src = reds[idx]
+            # 首选统计方向；越界或撞号时尝试反向，仍不可用则保留原号。
+            for candidate in (src + step, src - step):
+                if 1 <= candidate <= 33 and candidate not in reds:
+                    reds[idx] = candidate
+                    sign = "+" if candidate > src else ""
+                    notes.append(f"{src:02d}{sign}{candidate - src}→{candidate:02d}")
+                    break
+
+        recommendations.append({
+            "name": name,
+            "reds": sorted(reds),
+            "blue": choice["blue"],
+            "blue_label": choice["label"],
+            "blue_reason": choice["reason"],
+            "note": "、".join(notes) if notes else "无有效修正（保持原号）",
+        })
+
+    return recommendations

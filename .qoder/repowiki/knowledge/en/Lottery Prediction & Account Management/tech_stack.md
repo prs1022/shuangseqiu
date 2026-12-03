@@ -1,0 +1,1 @@
+Node.js runtime with `wx-server-sdk` (~2.6.3) for WeChat Cloud Base integration.

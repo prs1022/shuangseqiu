@@ -1,0 +1,4 @@
+- Modular Cloud Functions: The module consists of independent Node.js cloud functions (e.g., `predict`, `checkPrize`, `getAccount`) deployed on the WeChat Mini Program Cloud platform.
+- Logic Extraction: Core business logic, such as prize determination (`prize.js`) and prediction algorithms (`engine.js`), is extracted into separate modules within each function directory to facilitate reuse and testing.
+- Shared Utilities: Common database initialization patterns are encapsulated in local `ensure.js` files, which are duplicated across functions due to the isolated deployment model of WeChat cloud functions.
+- Data Flow: Functions interact with specific cloud database collections (`lottery_history`, `user_account`, `prediction_history`) using the `wx-server-sdk` for data persistence and retrieval.

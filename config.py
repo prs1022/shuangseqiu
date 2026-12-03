@@ -21,6 +21,8 @@ JSON_PATH = DATA_DIR / "ssq_history.json"
 STATE_PATH = BASE_DIR / "state.json"
 LOG_DIR = BASE_DIR / "logs"
 LOG_PATH = LOG_DIR / "ssq.log"
+# 共识号命中跟踪表（长期验证频次共识规律的真实胜率）
+CONSENSUS_TRACK_PATH = DATA_DIR / "consensus_tracking.csv"
 # 大乐透使用独立的历史数据和状态文件，避免与双色球互相影响
 DLT_CSV_PATH = DATA_DIR / "dlt_history.csv"
 DLT_JSON_PATH = DATA_DIR / "dlt_history.json"
