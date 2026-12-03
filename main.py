@@ -1,4 +1,4 @@
-"""双色球预测自动化系统 — 主循环入口"""
+"""彩票预测自动化系统 — 双色球与大乐透共用主循环入口。"""
 import json
 import time
 import signal
@@ -9,13 +9,14 @@ from pathlib import Path
 from config import (
     STATE_PATH, CSV_PATH, JSON_PATH,
     DRAW_WEEKDAYS, DRAW_CHECK_START, DRAW_CHECK_END,
-    DRAW_DAY_INTERVAL, NORMAL_INTERVAL,
+    DRAW_DAY_INTERVAL, NORMAL_INTERVAL, DLT_DRAW_WEEKDAYS,
 )
 from logger import log
 from data_manager import fetch_new_draws, append_to_csv, append_to_json, load_data, get_latest_issue
 from analyzer import generate_predictions
 from prize_checker import check_all_predictions, has_winning, get_winning_results, calc_total_winnings
 from email_sender import send_comparison_report
+from dlt_runner import DltRunner
 
 # ── 虚拟余额配置 ──
 INITIAL_BALANCE = 10000   # 初始虚拟额度（元）
@@ -105,8 +106,9 @@ def _get_check_interval() -> int:
     weekday = now.weekday()  # 0=周一
     hour = now.hour
 
-    # 开奖日 21:00-23:00 高频检查
-    if weekday in DRAW_WEEKDAYS and DRAW_CHECK_START <= hour < DRAW_CHECK_END:
+    # 双色球或大乐透开奖日 21:00-23:00 高频检查
+    draw_weekdays = set(DRAW_WEEKDAYS) | set(DLT_DRAW_WEEKDAYS)
+    if weekday in draw_weekdays and DRAW_CHECK_START <= hour < DRAW_CHECK_END:
         log.debug(f"开奖日高峰时段, 间隔 {DRAW_DAY_INTERVAL}s")
         return DRAW_DAY_INTERVAL
 
@@ -271,7 +273,7 @@ def check_and_compare(state: dict) -> dict:
 
 def main():
     log.info("=" * 50)
-    log.info("双色球预测自动化系统启动")
+    log.info("彩票预测自动化系统启动（双色球 + 大乐透）")
     log.info("=" * 50)
 
     # 1. 加载状态
@@ -284,8 +286,15 @@ def main():
     log.info("启动时执行首次检查...")
     state = check_and_compare(state)
 
-    # 4. 主循环
-    log.info("进入主循环，定时检查新开奖数据...")
+    # 4. 启动大乐透模块；异常不影响双色球继续运行
+    dlt_runner = DltRunner()
+    try:
+        dlt_runner.start()
+    except Exception as e:
+        log.error(f"大乐透模块启动异常: {e}", exc_info=True)
+
+    # 5. 主循环
+    log.info("进入主循环，定时检查双色球与大乐透新开奖数据...")
     while _running:
         interval = _get_check_interval()
         log.info(f"下次检查: {interval // 60} 分钟后")
@@ -303,10 +312,15 @@ def main():
         try:
             state = check_and_compare(state)
         except Exception as e:
-            log.error(f"检查过程异常: {e}", exc_info=True)
+            log.error(f"双色球检查过程异常: {e}", exc_info=True)
+        try:
+            dlt_runner.run_once()
+        except Exception as e:
+            log.error(f"大乐透检查过程异常: {e}", exc_info=True)
 
-    log.info("双色球预测自动化系统已停止")
+    log.info("彩票预测自动化系统已停止")
     save_state(state)
+    dlt_runner.stop()
 
 
 if __name__ == "__main__":
